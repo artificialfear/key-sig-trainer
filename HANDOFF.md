@@ -35,6 +35,9 @@ Student-facing practice tool for Raven Band (Mat Graham, STEM Academy @ Bartlett
 - playNote(n): Web Audio (triangle + 2 sine partials, ~1 s), sounding pitch = written MIDI + SOUND_SHIFT[inst.id] (Bb -2, bass clar/tenor/euph TC -14, Eb alto -9, bari -21, horn -7), raised by octaves to ≥ G2 for small speakers. Practice only (right, wrong = the right note, Reveal); S.sound (🔊 #soundBtn, hidden in assessments).
 - Skills: skillKey(n) → ks-octave / ks-same / plain / acc / natural / carry / reset / courtesy; Find Them All → find-miss (changed note not tapped) / find-extra (unchanged note tapped). A.skills = {key: [missed, attempted]}; sent as `skills` "key m/n; …" with the score; weakSpots() = top 2 by misses on the results screen.
 
+## v1.4.1: not losing scores
+- `ksTrainer.unsent` (localStorage) holds finished scores until the Dojo answers success / used / final, for up to 6 h. `sendUnsent()` runs on load. No names are stored. Test: `tests/lost_scores.py`.
+
 ## Open items / ideas
 - Optional strict-rule setting (no courtesy accidentals) if Mat wants to test the octave rule directly.
 - Fingering answers; mic "play it" mode tie-in with Band Arcade.

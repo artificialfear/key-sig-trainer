@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.4.1 — 2026-12-15
+- Scores are safer: if Band Ninja can't be reached, the score is kept on the device and turned in by itself the next time the trainer opens there (same day).
+- "Saving…" gives up after 30 seconds and offers Try again instead of waiting forever.
+- Leaving a test in progress (Modes button or Esc) asks first.
+- Find Them All assessments: double-tapping Done no longer turns in the next set blank, and Done needs at least one note tapped.
+
 ## v1.4.0 — 2026-11-19
 - Hear the note: after every practice answer the trainer plays the right note at the pitch your instrument sounds (🔊 button turns it off; remembered on the device). Assessments stay silent.
 - Assessments now track which rule each miss broke (key signature in another octave, accidentals lasting to the barline, natural signs, barline resets, reminder accidentals, Find Them All) and send those counts to Band Ninja. The results screen shows the student's top two things to work on.

@@ -129,6 +129,7 @@ body.classmode .classonly{display:inline-block}
 
 <main id="home">
   <div id="testBanner"></div>
+  <div id="lateNote" class="save ok" style="margin-bottom:.8rem" hidden></div>
   <div class="field">
     <label for="instSel">Your instrument</label>
     <select id="instSel"></select>
@@ -186,7 +187,7 @@ body.classmode .classonly{display:inline-block}
 <script src="glyphs.js"></script>
 <script>
 'use strict';
-const VERSION = '1.4.0';
+const VERSION = '1.4.1';
 const LETTERS = ['C','D','E','F','G','A','B'];
 const SYM = {'1':'♯','-1':'♭','0':'♮'};
 const WORD = {'1':'sharp','-1':'flat','0':'natural'};
@@ -454,6 +455,7 @@ function newRound(newCtx){
   const prevStep = G.notes[0] && G.notes[0].step;
   G.notes = m === 1 ? genSingle(G.ctx, prevStep) : m === 4 ? genFind(G.ctx) : genLine(G.ctx, true && m === 3);
   if (m === 1) evaluate(G.notes, keyMap(G.ctx.f));
+  G.shownAt = Date.now();
   G.cur = 0; G.hlLetter = null; G.picked = new Set(); G.checked = false; G.lineDone = false;
   const c = G.ctx;
   $('ctx').textContent = m === 2 ? `${c.inst.name}` : `${c.inst.name} · concert ${c.concert.name}`;
@@ -739,6 +741,9 @@ function roundDone(){
   nextPart();
 }
 function testCheckFind(){
+  // a double-tapped Done (or a stray Enter) must not turn in the next set blank; every set has at least 3 notes to find
+  if (Date.now() - G.shownAt < 600) return;
+  if (!G.picked.size) { setFb('', '<span class="big">Tap at least one note first.</span> Tap every note the key signature changes, then press Done.'); return; }
   let right = 0;
   G.notes.forEach((n, i) => {
     const ok = (n.val !== 0) === G.picked.has(i);
@@ -792,23 +797,50 @@ function setSave(cls, html, retry){
   b.className = 'save ' + cls;
   b.innerHTML = `<div style="flex:1">${html}</div>` + (retry ? '<button class="btn" onclick="sendResult()">Try again</button>' : '');
 }
+// A finished score is kept on this device until Band Ninja has it, so a dropped connection or a closed page doesn't lose it.
+// Only the test id, the score and the instrument are stored (no name). Links are good for 6 hours, so older ones are dropped.
+const PEND = 'ksTrainer.unsent', PEND_MS = 6 * 3600 * 1000;
+function unsent(){ try { return (JSON.parse(localStorage.getItem(PEND) || '[]') || []).filter(x => x && x.body && Date.now() - x.at < PEND_MS); } catch (e) { return []; } }
+function setUnsent(list){ try { list.length ? localStorage.setItem(PEND, JSON.stringify(list)) : localStorage.removeItem(PEND); } catch (e) {} }
+const sameTest = (a, b) => a.t === b.t && a.kind === b.kind;
+function keepUnsent(body){ setUnsent(unsent().filter(x => !sameTest(x.body, body)).concat({at:Date.now(), body})); }
+function dropUnsent(body){ setUnsent(unsent().filter(x => !sameTest(x.body, body))); }
+// resolves with Band Ninja's answer; gives up after 30 s so "Saving…" can't hang forever
+function postScore(body){
+  return new Promise((yes, no) => {
+    const t = setTimeout(() => no(new Error('timeout')), 30000);
+    fetch(DOJO_URL, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify(body)})
+      .then(x => x.json()).then(yes, no).then(() => clearTimeout(t));
+  });
+}
 function sendResult(){
-  if (!A || !A.id || !A.summary) return;
-  const r = A.summary, kind = A.plan.kind;
+  if (!A || !A.id || !A.summary || A.sending) return;
+  const a = A, r = A.summary, kind = A.plan.kind;
   setSave('', 'Saving your score to Band Ninja…');
   const body = {action:'keysigResult', t:A.id, kind, score:r.score, total:r.total, parts:r.text, skills:skillText(), inst:A.inst.name, ver:VERSION};
-  fetch(DOJO_URL, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify(body)})
-    .then(x => x.json())
-    .then(res => {
+  keepUnsent(body); a.sending = true;
+  const show = (...x) => { if (A === a) setSave(...x); };
+  postScore(body).then(res => {
+      a.sending = false;
       if (res && res.success) {
-        A.saved = true; USED.add(kind); buildBanner();
-        setSave('ok', '✅ <b>Turned in.</b> Your score is saved in Band Ninja. Your other assessments are still open with this link.');
+        dropUnsent(body); a.saved = true; USED.add(kind); buildBanner();
+        show('ok', '✅ <b>Turned in.</b> Your score is saved in Band Ninja. Your other assessments are still open with this link.');
       } else {
+        if (res && (res.used || res.final)) dropUnsent(body);
         if (res && res.used) { USED.add(kind); buildBanner(); }
-        setSave('bad', '⚠ ' + esc((res && res.message) || 'Band Ninja did not take the score.'), !(res && res.final));
+        show('bad', '⚠ ' + esc((res && res.message) || 'Band Ninja did not take the score.'), !(res && res.final));
       }
     })
-    .catch(() => setSave('bad', '⚠ Couldn\'t reach Band Ninja. Check your internet, then tap Try again. (Don\'t close this page.)', true));
+    .catch(() => { a.sending = false; show('bad', '⚠ Couldn\'t reach Band Ninja. Check your internet, then tap Try again. Your score is saved on this device and will also be turned in the next time you open the trainer here today.', true); });
+}
+// scores left over from an earlier visit: turn them in now
+function sendUnsent(){
+  unsent().forEach(x => postScore(x.body).then(res => {
+    if (!res) return;
+    if (res.success || res.used || res.final) dropUnsent(x.body);
+    if (res.success && x.body.t === TEST_ID) USED.add(x.body.kind);
+    if (res.success) { buildBanner(); const n = $('lateNote'); if (n) { n.hidden = false; n.innerHTML = `✅ <b>Your saved ${esc((Object.values(TEST_PLANS).find(p => p.kind === x.body.kind) || {title:'test'}).title)} score was turned in</b> (${+x.body.score} of ${+x.body.total}).`; } }
+  }).catch(() => {}));
 }
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function buildBanner(){
@@ -946,6 +978,14 @@ function applyDisplay(){
   document.body.classList.toggle('classmode', !!S.classMode);
   $('classChip').classList.toggle('on', !!S.classMode);
 }
+// leaving in the middle of an assessment asks first (it can't be picked up again)
+function leave(){
+  if (!(A && G && G.assess && A.results.length)) { goHome(); return; }
+  $('chooser').innerHTML = `<div class="choosebox" role="dialog" aria-label="Quit this test?">
+    <div class="title">Quit this test?</div><p class="rule">You've answered ${A.results.length} of ${A.plan.total}. If you leave now, this test is erased and you'd start over.</p>
+    <div class="choices"><button class="btn" onclick="closeChooser()">Keep going</button><button class="btn ghost" onclick="closeChooser();goHome()">Quit this test</button></div></div>`;
+  $('chooser').hidden = false;
+}
 function goHome(){ clearTimeout(timer); G = null; A = null; $('play').hidden = true; $('result').hidden = true; $('home').hidden = false; $('homeBtn').hidden = true; buildBanner(); }
 
 $('letters').innerHTML = 'ABCDEFG'.split('').map(L => `<button class="key" data-l="${L}">${L}</button>`).join('');
@@ -955,14 +995,15 @@ $('accs').onclick = e => { const b = e.target.closest('.key'); if (b) pressAcc(+
 $('contBtn').onclick = advance;
 $('checkBtn').onclick = () => check(false);
 $('revealBtn').onclick = reveal;
-$('homeBtn').onclick = goHome;
+$('homeBtn').onclick = leave;
 $('themeBtn').onclick = () => { S.theme = S.theme === 'light' ? 'dark' : 'light'; save(); applyDisplay(); };
 $('staff').addEventListener('click', e => { const t = e.target.closest('.tap'); if (t) toggleFind(+t.dataset.i); });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('chooser').hidden) { closeChooser(); return; }
   if (!G || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key;
-  if (k === 'Escape') { goHome(); return; }
+  if (!$('chooser').hidden) return;
+  if (k === 'Escape') { leave(); return; }
   if (k === 'Enter') {
     e.preventDefault();
     if (G.mode === 4) check(false);
@@ -977,7 +1018,7 @@ document.addEventListener('keydown', e => {
   else if ((k === 'r' || k === 'R') && S.classMode) reveal();
 });
 
-buildHome(); applyDisplay(); buildBanner(); setSoundBtn();
+buildHome(); applyDisplay(); buildBanner(); setSoundBtn(); sendUnsent();
 // test hook
 window.KS = {get G(){ return G; }, get A(){ return A; }, noteMidi, skillText:() => skillText(), startTest, testSummary, keyMap, evaluate, genLine, genFind, genSingle, letterOf, startMode, submit, S};
 </script>
